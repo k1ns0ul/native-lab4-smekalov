@@ -1,5 +1,53 @@
 # Лабораторная работа № 4. Нативные библиотеки
 
+## Решение
+
+`Native.load(String library, Class<T> libraryInterface)` принимает имя динамической библиотеки или абсолютный путь к ней и возвращает реализацию заданного Java-интерфейса. Связывание происходит при `load`. Повторный вызов использует подготовленный `MethodHandle`, а каждый прокси хранит собственный набор функций.
+
+```java
+public interface Example {
+    double calculate(int a, double b, float c);
+
+    @NativeName("store_value")
+    void storeValue(int value);
+
+    @NativeName("read_value")
+    int readValue();
+}
+```
+
+```java
+Example example = Native.load(System.getProperty("example.library"), Example.class);
+double result = example.calculate(2, 3.5, 4.0f);
+example.storeValue(42);
+int saved = example.readValue();
+```
+
+При `load` реализация читает сигнатуру каждого абстрактного метода интерфейса и строит `FunctionDescriptor`. Имя функции берётся из `@NativeName` или из Java-метода. `SymbolLookup` находит адрес функции, `Linker` создаёт по адресу и сигнатуре `MethodHandle`, затем `Proxy` перенаправляет вызов к этому объекту.
+
+| Тип Java | Представление C | Описание для FFM |
+|---|---|---|
+| `int` | `int32_t` | `JAVA_INT` |
+| `long` | `int64_t` | `JAVA_LONG` |
+| `float` | `float` | `JAVA_FLOAT` |
+| `double` | `double` | `JAVA_DOUBLE` |
+| `void` | `void` в результате | `FunctionDescriptor.ofVoid` |
+| `String` | `const char *` в параметрах | `ADDRESS` |
+
+`long` задаёт ровно 64 бита. Параметры `String` принимают ASCII, включая пустую строку. Нулевой символ и символы за пределами ASCII считаются ошибкой. FFM выделяет память для строки с завершающим нулём на время вызова. Поддерживаются функции, которые используют этот указатель до возврата в Java. Библиотека и адреса функций связаны с автоматической ареной и доступны, пока их удерживают привязанные вызовы прокси.
+
+`IllegalArgumentException` сообщает о неподдерживаемой Java-сигнатуре или недопустимой строке. `IllegalStateException` сообщает об ошибке загрузки библиотеки или отсутствии символа. Параметры и результат Java-метода должны соответствовать реальной C-сигнатуре и ABI. Публичный API поддерживает таблицу типов выше и фиксированное число аргументов.
+
+В тестах системная библиотека на macOS загружается по имени `/usr/lib/libSystem.B.dylib`, на Linux с glibc используются `libc.so.6` и `libm.so.6`. Проверки тестовой C-библиотеки используют путь, заданный Gradle.
+
+Для сборки и демонстрации нужны JDK 25 и Clang.
+
+```bash
+./gradlew test run
+```
+
+---
+
 ## Цель
 
 Познакомиться с механизмами взаимодействия Java с нативным кодом, Foreign Function & Memory API (FFM) и динамическим связыванием функций. Спроектировать библиотеку, позволяющую вызывать нативные функции через обычные Java-интерфейсы.
@@ -175,7 +223,7 @@ library.length("");      // 0L
 ./gradlew run
 ```
 
-В [Main.java](src/main/java/org/example/Main.java) сигнатура одной функции задана вручную. Программа загружает библиотеку, находит символ `calculate`, создаёт `MethodHandle` и выводит результат вычисления `a + b * c`.
+В демонстрации `Main.java` интерфейс описывает экспортируемые функции. Код загружает его через `Native.load`, вызывает функции тестовой библиотеки и печатает результаты. Например, `calculate` выполняет в C вычисление `a + b * c`. [Демонстрация](src/main/java/org/example/Main.java)
 
 ```text
 calculate(2, 3.5, 4.0f) = 16.0
